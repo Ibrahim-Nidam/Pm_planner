@@ -107,3 +107,10 @@ test('Excel checklist marks period-specific tasks as non-applicable', async () =
   assert.match(semiAnnual, /r="C53"[^>]*t="inlineStr"><is><t>OUI<\/t>/);
   assert.match(semiAnnual, /r="C55"[^>]*t="inlineStr"><is><t>OUI<\/t>/);
 });
+
+test('exports single and bundled download functions for rapport and checklist', async () => {
+  const { downloadRapportDocx, downloadChecklistXlsx, downloadPmDocuments } = await import('../js/pm-documents.js');
+  assert.equal(typeof downloadRapportDocx, 'function');
+  assert.equal(typeof downloadChecklistXlsx, 'function');
+  assert.equal(typeof downloadPmDocuments, 'function');
+});

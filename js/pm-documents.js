@@ -302,6 +302,22 @@ function fileStamp(data) {
   return `${data.machine}-${data.date.replaceAll('/', '-')}`;
 }
 
+export async function downloadRapportDocx(task, technicianName) {
+  const data = documentData(task, technicianName);
+  const stamp = fileStamp(data);
+  const docxBlob = await patchWordDocument(data);
+  saveBlob(docxBlob, `PM-${stamp}.docx`);
+  return 'docx';
+}
+
+export async function downloadChecklistXlsx(task, technicianName) {
+  const data = documentData(task, technicianName);
+  const stamp = fileStamp(data);
+  const checklistBlob = await patchChecklist(data);
+  saveBlob(checklistBlob, `Checklist-PM-${stamp}.xlsx`);
+  return 'xlsx';
+}
+
 export async function downloadPmDocuments(task, technicianName) {
   const data = documentData(task, technicianName);
   const stamp = fileStamp(data);
