@@ -2,7 +2,7 @@
 import { requireRole } from '../guard.js';
 import { supabase } from '../supabase-client.js';
 import { fetchServerContext, initServerTimeSync, formatDateDDMMYYYY, getServerNow } from '../time.js';
-import { renderTopBar, renderMustChangePasswordBanner, renderStatusBadge, renderMonthSelector } from '../ui.js';
+import { renderTopBar, renderMustChangePasswordBanner, renderStatusBadge, renderMonthSelector, wasLeadHandled } from '../ui.js';
 import { nightsFromCycle, getCycleShiftForDate } from '../scheduler.js';
 import { renderVibrationWidget } from '../vibration-widget.js';
 
@@ -148,17 +148,18 @@ async function renderDashboard(profile, serverCtx) {
 
     const dayTasks = tasks.filter(t => t.scheduled_date === dayStr);
 
-    // Color is the only signal used here (no extra text): rose = overdue,
-    // amber = in progress, emerald = done, dark = still to come. Text and
-    // background color live in the same variant string so no two bg-*/text-*
-    // utilities ever compete on one element.
+    // Color is the only signal used here (no extra text): violet = opened and/or
+    // closed by the team lead, rose = overdue, amber = in progress, emerald = done,
+    // dark = still to come. Text and background color live in the same variant
+    // string so no two bg-*/text-* utilities ever compete on one element.
     let pmBadges = dayTasks.map(t => {
       let badge = 'bg-slate-900 text-white hover:bg-slate-800';
       if (t.status === 'completed') badge = 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200';
       else if (t.status === 'in_progress') badge = 'bg-amber-400 text-amber-950 hover:bg-amber-500';
       else if (isOverdue(t)) badge = 'bg-rose-500 text-white hover:bg-rose-600';
+      if (wasLeadHandled(t)) badge = 'bg-violet-600 text-white hover:bg-violet-700';
       return `
-        <a href="pm.html?id=${t.id}" class="block mt-1 px-1.5 py-1 text-[10px] font-bold rounded ${badge} truncate">
+        <a href="pm.html?id=${t.id}" title="${wasLeadHandled(t) ? 'Opened and/or closed by the team lead' : ''}" class="block mt-1 px-1.5 py-1 text-[10px] font-bold rounded ${badge} truncate">
           ${t.machines?.code} ${t.sequence === 2 ? '2P' : 'PM'}
         </a>
       `;
@@ -199,7 +200,7 @@ async function renderDashboard(profile, serverCtx) {
           </div>
           <div class="flex items-center gap-2">
             <span class="px-2 py-0.5 rounded text-xs font-semibold ${t.source === 'manual' ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-700'}">${t.source === 'manual' ? 'Manual' : 'Generated'}</span>
-            ${renderStatusBadge(t.status, isOverdue(t))}
+            ${renderStatusBadge(t.status, isOverdue(t), { leadHandled: wasLeadHandled(t) })}
           </div>
         </div>
       </a>

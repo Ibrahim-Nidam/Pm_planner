@@ -2,7 +2,7 @@
 import { requireRole } from '../guard.js';
 import { supabase } from '../supabase-client.js';
 import { fetchServerContext, initServerTimeSync, formatDateDDMMYYYY, formatTime24h, formatDurationMinutes, getServerNow } from '../time.js';
-import { renderTopBar, renderStatusBadge, showToast, openPhotoLightbox, confirmAction } from '../ui.js';
+import { renderTopBar, renderStatusBadge, showToast, openPhotoLightbox, confirmAction, wasLeadHandled, renderPmTrail } from '../ui.js';
 import { downloadPmDocuments } from '../pm-documents.js';
 import { PART_CATALOG } from '../parts-catalog.js';
 
@@ -60,7 +60,7 @@ async function compressImage(file, maxSide = 1600, quality = 0.8) {
   });
 }
 
-async function renderTaskDetails(profile, serverCtx) {
+async function renderTaskDetails(profile, serverCtx, state = {}) {
   const app = document.getElementById('app');
   app.innerHTML = `<div class="p-8 text-center text-slate-500 font-medium">Loading PM task...</div>`;
 
@@ -106,26 +106,39 @@ async function renderTaskDetails(profile, serverCtx) {
   }
 
   const isTechnician = profile.role === 'technician';
+  const isTeamLead = profile.role === 'team_lead';
   const isOwner = task.technician_id === profile.id;
   const isApproved = task.schedule_months?.status === 'approved';
+  // A PM the team lead opened and/or closed carries a unique violet colour
+  // everywhere so it is obvious he performed the action (SPECS §3).
+  const leadHandled = wasLeadHandled(task);
+  // A SUBMITTED (completed) PM can be corrected by the technician who executed
+  // it or by the team lead: notes, parts and tour count only (SPECS §9).
+  const canEditSubmitted = task.status === 'completed' && (isOwner || isTeamLead);
+  const editMode = Boolean(state.editMode) && canEditSubmitted;
+  // Fill-in rights: while the PM runs (owner or the lead who opened it for him)
+  // and while a submitted PM is being corrected.
+  const canFillIn = (task.status === 'in_progress' && (isOwner || isTeamLead)) || editMode;
   // Overdue = scheduled day passed and the PM was never started. It stays startable;
   // the badge only signals the lateness to the technician and the team lead.
   const serverNow = getServerNow();
   const todayStr = `${serverNow.getFullYear()}-${String(serverNow.getMonth() + 1).padStart(2, '0')}-${String(serverNow.getDate()).padStart(2, '0')}`;
   const isOverdue = task.status === 'scheduled' && task.scheduled_date < todayStr;
-  // Validation flags for Start Button
-  const canStart = isTechnician && isOwner && isApproved && task.status === 'scheduled';
   // Whether this viewer is allowed to even see the Start button. Role and
   // ownership are identity gates, not task gates: showing a dead button to a
   // team lead (or to the wrong technician) reads as "the app is broken", so
   // those two cases get an explanatory card instead of a disabled button.
-  const canAttemptStart = isTechnician && isOwner;
+  // The team lead is always allowed to try: he opens PMs for technicians.
+  const canAttemptStart = isTeamLead || (isTechnician && isOwner);
   const assignedTechName = technician?.full_name || null;
+  // Validation flags for Start Button
+  const canStart = canAttemptStart && isApproved && task.status === 'scheduled' && Boolean(task.technician_id);
 
   // Start disabled reason string — covers the remaining task-level gates only.
   let startDisabledReason = '';
   if (!isApproved) startDisabledReason = 'Schedule is not published yet.';
   else if (task.status !== 'scheduled') startDisabledReason = `Task is ${task.status}.`;
+  else if (!task.technician_id) startDisabledReason = 'This PM has no assigned technician yet.';
 
   let photosHtml = photoUrls.map((p, idx) => `
     <div class="relative group rounded-xl overflow-hidden bg-slate-100 aspect-square shadow-sm cursor-pointer border border-slate-200 hover:border-slate-400 transition-all">
@@ -155,7 +168,7 @@ async function renderTaskDetails(profile, serverCtx) {
           <p class="text-xs font-semibold uppercase tracking-wider text-slate-400 mt-0.5">Line ${task.machines?.line || 'N/A'} &bull; ${task.machines?.location === 'terminal_1' ? 'Terminal 1' : 'Transit'}</p>
         </div>
         <div>
-          ${renderStatusBadge(task.status, isOverdue)}
+          ${renderStatusBadge(task.status, isOverdue, { leadHandled })}
         </div>
       </div>
 
@@ -178,6 +191,12 @@ async function renderTaskDetails(profile, serverCtx) {
         </div>
       ` : ''}
 
+      ${renderPmTrail(task) ? `
+        <div class="bg-slate-50 border border-slate-100 p-3 rounded-xl">
+          ${renderPmTrail(task)}
+        </div>
+      ` : ''}
+
       <!-- Execution Status Section -->
       ${task.status === 'scheduled' ? `
         <div class="space-y-3 pt-2">
@@ -187,10 +206,11 @@ async function renderTaskDetails(profile, serverCtx) {
             </div>
           ` : ''}
           ${canAttemptStart ? `
-            <button id="start-pm-btn" ${!canStart ? 'disabled' : ''} class="w-full py-4 bg-slate-900 text-white font-bold rounded-xl text-base shadow-sm hover:bg-slate-800 transition-all disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed">
-              Start PM
+            <button id="start-pm-btn" ${!canStart ? 'disabled' : ''} class="w-full py-4 ${isTeamLead ? 'bg-violet-600 hover:bg-violet-700' : 'bg-slate-900 hover:bg-slate-800'} text-white font-bold rounded-xl text-base shadow-sm transition-all disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed">
+              ${isTeamLead ? `Open PM for ${assignedTechName || 'technician'}` : 'Start PM'}
             </button>
             ${!canStart ? `<p class="text-center text-xs font-medium text-slate-400">${startDisabledReason}</p>` : ''}
+            ${isTeamLead && canStart ? `<p class="text-center text-xs font-medium text-violet-600">You are opening this PM on behalf of ${assignedTechName || 'the technician'}. It will show up in violet everywhere to mark that you did it.</p>` : ''}
           ` : `
             <div class="bg-slate-50 border border-slate-200 p-4 rounded-xl text-xs sm:text-sm font-medium text-slate-700 space-y-1">
               <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Start unavailable</span>
@@ -213,7 +233,7 @@ async function renderTaskDetails(profile, serverCtx) {
           </div>
           <div>
             <span class="block text-[10px] font-semibold uppercase text-slate-400">Ended</span>
-            <span class="font-bold text-slate-800 text-xs">${task.ended_at ? formatTime24h(task.ended_at) : 'In Progress'}</span>
+            <span class="font-bold text-slate-800 text-xs">${task.ended_at ? `${formatDateDDMMYYYY(task.ended_at)} ${formatTime24h(task.ended_at)}` : 'In Progress'}</span>
           </div>
           <div>
             <span class="block text-[10px] font-semibold uppercase text-slate-400">Duration</span>
@@ -225,23 +245,37 @@ async function renderTaskDetails(profile, serverCtx) {
         <div class="space-y-2">
           <label class="block text-xs font-semibold uppercase text-slate-500">Parts used</label>
           <div id="parts-list" class="space-y-2"></div>
-          <span id="parts-status" class="text-[10px] text-slate-400 font-medium block text-right">${task.status === 'in_progress' && isOwner ? 'Auto-saved' : ''}</span>
+          <span id="parts-status" class="text-[10px] text-slate-400 font-medium block text-right">${editMode ? 'Saved with the correction' : (task.status === 'in_progress' && isTeamLead) ? 'Saved when you close the PM' : task.status === 'in_progress' && isOwner ? 'Auto-saved' : ''}</span>
         </div>
         <div class="space-y-2">
           <label for="pm-notes" class="block text-xs font-semibold uppercase text-slate-500">Notes</label>
-          <textarea id="pm-notes" rows="3" ${task.status === 'completed' || !isOwner ? 'readonly' : ''} placeholder="Additional note..." class="w-full p-4 bg-slate-100 text-slate-900 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-slate-900">${task.notes || ''}</textarea>
+          <textarea id="pm-notes" rows="3" ${canFillIn ? '' : 'readonly'} placeholder="Additional note..." class="w-full p-4 bg-slate-100 text-slate-900 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-slate-900 ${canFillIn ? '' : 'cursor-default'}">${task.notes || ''}</textarea>
         </div>
         <div class="space-y-2">
           <label for="tour-count" class="block text-xs font-semibold uppercase text-slate-500">Machine tour count <span class="text-rose-500">*</span></label>
-          <input id="tour-count" type="number" min="${rotationGrease?.current_tour_count || 0}" step="1" required
-            value="${task.tour_count ?? ''}" ${task.status === 'completed' || !isOwner ? 'readonly' : ''}
+          <input id="tour-count" type="number" min="${editMode ? 0 : rotationGrease?.current_tour_count || 0}" step="1" required
+            value="${task.tour_count ?? ''}" ${canFillIn ? '' : 'readonly'}
             placeholder="Enter the current tour count"
-            class="w-full p-4 bg-slate-100 text-slate-900 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-slate-900">
-          <p class="text-[10px] text-slate-500">Required to complete the PM. Current stored tour count: ${rotationGrease?.current_tour_count ?? 0}. The value cannot be negative or lower than the stored counter.</p>
+            class="w-full p-4 bg-slate-100 text-slate-900 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-slate-900 ${canFillIn ? '' : 'cursor-default'}">
+          <p class="text-[10px] text-slate-500">${editMode
+            ? `Correcting a submitted PM: enter the right tour count (a whole number, 0 or more). Machine counter is ${rotationGrease?.current_tour_count ?? 0} and never goes back down.`
+            : `Required to complete the PM. Current stored tour count: ${rotationGrease?.current_tour_count ?? 0}. The value cannot be negative or lower than the stored counter.`}</p>
         </div>
         ${task.status === 'completed' ? `
+          ${editMode ? `
+            <div class="bg-violet-50 border border-violet-200 p-4 rounded-xl text-violet-900 text-xs sm:text-sm font-medium space-y-1">
+              <span class="font-bold block uppercase tracking-wider text-[10px]">Editing submitted PM</span>
+              <p>Correct the notes, parts and tour count below, then press <b>Save corrections</b>. Your name and the date are recorded on this PM.</p>
+            </div>
+          ` : ''}
           <div class="flex flex-wrap gap-2 pt-2">
             <button id="download-docs-btn" class="px-4 py-3 bg-slate-900 text-white rounded-xl text-sm font-bold">Download documents</button>
+            ${editMode ? `
+              <button id="save-edit-btn" class="flex-1 min-w-[160px] px-4 py-3 bg-violet-600 text-white rounded-xl text-sm font-bold hover:bg-violet-700 transition-all">Save corrections</button>
+              <button id="cancel-edit-btn" class="px-4 py-3 bg-slate-100 text-slate-700 rounded-xl text-sm font-bold hover:bg-slate-200 transition-all">Cancel</button>
+            ` : (canEditSubmitted ? `
+              <button id="edit-pm-btn" class="px-4 py-3 bg-violet-600 text-white rounded-xl text-sm font-bold hover:bg-violet-700 transition-all">Edit submitted PM</button>
+            ` : '')}
           </div>
         ` : ''}
 
@@ -263,11 +297,12 @@ async function renderTaskDetails(profile, serverCtx) {
           </div>
         </div>
 
-        ${task.status === 'in_progress' && isOwner ? `
+        ${task.status === 'in_progress' && (isOwner || isTeamLead) ? `
           <div class="pt-4">
-            <button id="end-pm-btn" class="w-full py-4 bg-emerald-700 text-white font-bold rounded-xl text-base shadow-sm hover:bg-emerald-800 transition-all">
-              End PM
+            <button id="end-pm-btn" class="w-full py-4 ${isTeamLead ? 'bg-violet-600 hover:bg-violet-700' : 'bg-emerald-700 hover:bg-emerald-800'} text-white font-bold rounded-xl text-base shadow-sm transition-all">
+              ${isTeamLead ? 'Close PM' : 'End PM'}
             </button>
+            ${isTeamLead && !isOwner ? `<p class="pt-2 text-center text-xs font-medium text-violet-600">You are closing this PM for ${assignedTechName || 'the technician'}. It will show up in violet everywhere to mark that you did it.</p>` : ''}
           </div>
         ` : ''}
       ` : ''}
@@ -286,7 +321,8 @@ async function renderTaskDetails(profile, serverCtx) {
   });
 
   const partsList = document.getElementById('parts-list');
-  const isPartsEditable = task.status === 'in_progress' && isOwner;
+  // Parts are editable while the PM runs and while a submitted PM is corrected.
+  const isPartsEditable = canFillIn;
 
   const renderParts = (parts) => {
     if (!partsList) return;
@@ -340,18 +376,18 @@ async function renderTaskDetails(profile, serverCtx) {
     startBtn.addEventListener('click', async () => {
       try {
         startBtn.disabled = true;
-        startBtn.textContent = "Starting...";
+        startBtn.textContent = isTeamLead ? "Opening..." : "Starting...";
         const { error: rpcErr } = await supabase.rpc('start_pm', {
           p_task_id: task.id,
           p_postpone_reason: null
         });
         if (rpcErr) throw rpcErr;
-        showToast("PM started successfully", "success");
-        await renderTaskDetails(profile, serverCtx);
+        showToast(isTeamLead ? `PM opened for ${assignedTechName || 'the technician'}` : "PM started successfully", "success");
+        await renderTaskDetails(profile, serverCtx, state);
       } catch (err) {
         showToast(err.message || "Failed to start PM", "error");
         startBtn.disabled = false;
-        startBtn.textContent = "Start PM";
+        startBtn.textContent = isTeamLead ? `Open PM for ${assignedTechName || 'technician'}` : "Start PM";
       }
     });
   }
@@ -401,6 +437,55 @@ async function renderTaskDetails(profile, serverCtx) {
     });
   }
 
+  // ---- Edit a SUBMITTED (completed) PM — technician or team lead (SPECS §9) ----
+  // Only notes, parts and tour count are corrected; status, times and dates
+  // stay untouched. save_pm_edits stamps edited_by / edited_by_name / edited_at.
+  document.getElementById('edit-pm-btn')?.addEventListener('click', async () => {
+    await renderTaskDetails(profile, serverCtx, { editMode: true });
+  });
+
+  document.getElementById('cancel-edit-btn')?.addEventListener('click', async () => {
+    await renderTaskDetails(profile, serverCtx, { editMode: false });
+  });
+
+  const saveEditBtn = document.getElementById('save-edit-btn');
+  if (saveEditBtn) {
+    saveEditBtn.addEventListener('click', async () => {
+      const tourValue = document.getElementById('tour-count')?.value.trim();
+      if (tourValue === '') {
+        showToast('Tour count is required', 'error');
+        document.getElementById('tour-count')?.focus();
+        return;
+      }
+      const tourCount = Number(tourValue);
+      if (!Number.isSafeInteger(tourCount) || tourCount < 0) {
+        showToast('Tour count must be a whole number of 0 or more', 'error');
+        document.getElementById('tour-count')?.focus();
+        return;
+      }
+
+      if (!await confirmAction('Save the corrections to this submitted PM? The correction is recorded with your name and the date.', { title: 'Save corrections', confirmLabel: 'Save corrections' })) return;
+
+      try {
+        saveEditBtn.disabled = true;
+        saveEditBtn.textContent = 'Saving...';
+        const { error: editErr } = await supabase.rpc('save_pm_edits', {
+          p_task_id: task.id,
+          p_notes: document.getElementById('pm-notes')?.value ?? null,
+          p_parts: collectParts(),
+          p_tour_count: tourCount
+        });
+        if (editErr) throw editErr;
+        showToast('Submitted PM updated', 'success');
+        await renderTaskDetails(profile, serverCtx, { editMode: false });
+      } catch (err) {
+        showToast(err.message || 'Could not save the correction', 'error');
+        saveEditBtn.disabled = false;
+        saveEditBtn.textContent = 'Save corrections';
+      }
+    });
+  }
+
   // Photo Upload Handler (Supports uploading during in_progress or completed)
   const photoInput = document.getElementById('photo-file-input');
   if (photoInput) {
@@ -443,7 +528,7 @@ async function renderTaskDetails(profile, serverCtx) {
         }
       }
 
-      await renderTaskDetails(profile, serverCtx);
+      await renderTaskDetails(profile, serverCtx, state);
     });
   }
 
@@ -486,11 +571,14 @@ async function renderTaskDetails(profile, serverCtx) {
         return;
       }
 
-      if (!await confirmAction('End and complete this PM?', { title: 'Complete PM', confirmLabel: 'Complete PM' })) return;
+      const confirmText = isTeamLead && !isOwner
+        ? `Close this PM for ${assignedTechName || 'the technician'}?`
+        : 'End and complete this PM?';
+      if (!await confirmAction(confirmText, { title: isTeamLead ? 'Close PM' : 'Complete PM', confirmLabel: isTeamLead ? 'Close PM' : 'Complete PM' })) return;
 
       try {
         endBtn.disabled = true;
-        endBtn.textContent = "Ending...";
+        endBtn.textContent = isTeamLead ? "Closing..." : "Ending...";
         const finalNotes = document.getElementById('pm-notes')?.value;
         const finalParts = collectParts();
         const { error: rpcErr } = await supabase.rpc('end_pm', {
@@ -500,12 +588,12 @@ async function renderTaskDetails(profile, serverCtx) {
           p_tour_count: tourCount
         });
         if (rpcErr) throw rpcErr;
-        showToast("PM completed successfully", "success");
-        await renderTaskDetails(profile, serverCtx);
+        showToast(isTeamLead ? "PM closed successfully" : "PM completed successfully", "success");
+        await renderTaskDetails(profile, serverCtx, state);
       } catch (err) {
         showToast(err.message || "Failed to end PM", "error");
         endBtn.disabled = false;
-        endBtn.textContent = "End PM";
+        endBtn.textContent = isTeamLead ? "Close PM" : "End PM";
       }
     });
   }

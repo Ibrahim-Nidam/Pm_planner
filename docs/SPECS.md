@@ -59,7 +59,8 @@ Nothing fancy: no reports, charts, notifications or offline mode in v1.
 | Action | Technician | Team lead |
 |---|---|---|
 | See own shifts and own PMs (approved months only for PMs) | yes | — |
-| Start / End own PM, write note, add photos | yes (rules §9) | no |
+| Start / End own PM, write note, add photos | yes (rules §9) | may also open/close a PM **for** the assigned technician |
+| Edit a submitted PM (notes, parts, tour count) | yes, own PMs — recorded with name + date | yes, any PM — recorded with name + date |
 | Change own password | yes | yes |
 | See whole schedule (all machines, all technicians) | no | yes |
 | Generate, edit, approve schedule | no | yes |
@@ -130,7 +131,7 @@ Defined in `supabase/migrations/001_schema.sql` to `003_rls.sql`. Summary:
 - `machines(code, location terminal_1|transit, line, sort_order, pm_per_month, technician_id, is_active, notes)`.
 - `shifts(technician_id, shift_date, shift_type day|night|rest)` — stored per day so the lead can override (swap, leave).
 - `schedule_months(month, status draft|approved, generated_at, approved_by, approved_at)`.
-- `pm_tasks(month_id, machine_id, technician_id, sequence 1|2, scheduled_date, latest_allowed_date, status scheduled|in_progress|completed, started_at, ended_at, postponed, postpone_reason, notes)`.
+- `pm_tasks(month_id, machine_id, technician_id, sequence 1|2, scheduled_date, latest_allowed_date, status scheduled|in_progress|completed, started_at, ended_at, postponed, postpone_reason, notes, parts, tour_count, source, created_by, started_by, started_by_name, started_by_lead, ended_by, ended_by_name, ended_by_lead, edited_by, edited_by_name, edited_at)` — the `*_by` columns record **who opened, closed and edited** the PM; the `*_name` columns are snapshots (technicians cannot read other profiles through RLS), and the `*_lead` flags are what makes a PM **violet** in the UI when the team lead did it.
 - `pm_photos(pm_task_id, storage_path, uploaded_by)` + private bucket `pm-photos`.
 - `audit_log(actor_id, action, entity, entity_id, details)`.
 
@@ -209,7 +210,8 @@ Warnings (shown in the lead UI): machine without technician, inactive technician
 Execution timestamps use **server time**. The browser may display server context, but start permission does not depend on the planned date, night window, or device time.
 
 ### Start button
-Enabled only if **all** are true: task `status = 'scheduled'`, month approved, and the technician owns the task. RPC `start_pm(task_id)` re-validates everything and sets `started_at = now()`. Only one PM in progress per technician at a time.
+Enabled only if **all** are true: task `status = 'scheduled'`, month approved, and the technician owns the task — or the viewer is the **team lead**, who opens the PM for the assigned technician. RPC `start_pm(task_id)` re-validates everything, sets `started_at = now()` and stamps `started_by` / `started_by_name` / `started_by_lead`.
+Only one PM in progress per technician at a time.
 When disabled, show a short reason under the button (for example, when the schedule is not published yet).
 
 ### During the PM
@@ -217,7 +219,14 @@ When disabled, show a short reason under the button (for example, when the sched
 - **Photos**: up to 5 (`max_photos_per_pm`). `<input type="file" accept="image/*" capture="environment" multiple>`. Compress client-side (max 1600 px on the long side, JPEG quality 0.8), upload to bucket `pm-photos` at `<pm_task_id>/<uuid>.jpg`, then insert a `pm_photos` row. Show thumbnails (signed URLs), allow delete while in progress.
 
 ### End button
-Enabled only when `in_progress`. RPC `end_pm(task_id, notes, parts)` sets `ended_at = now()`, `status = 'completed'`, and stores the structured parts array. Shows the duration afterwards. A completed PM is read-only for the technician and exposes downloads/printing for the PM report and checklist.
+Enabled only when `in_progress`, for the technician who owns it and for the team lead. RPC `end_pm(task_id, notes, parts, tour_count)` sets `ended_at = now()`, `status = 'completed'`, stores the structured parts array and stamps `ended_by` / `ended_by_name` / `ended_by_lead`. Shows the duration afterwards. A completed PM stays **editable** (next paragraph) and exposes downloads/printing for the PM report and checklist.
+
+### Editing a submitted PM
+After submission, the technician who executed it **and** the team lead may correct the PM: **notes, parts and tour count only** — status, timestamps, dates and photos are untouched. Button **Edit submitted PM** on the PM page → form → **Save corrections** → RPC `save_pm_edits(task_id, notes, parts, tour_count)`. The RPC rejects anyone else and any task that is not `completed`, stamps `edited_by` / `edited_by_name` / `edited_at` (name + date shown next to the status badge, in the lead drawer and on the summary cards), and logs `task.edit` / `task.edit_by_lead` in `audit_log`. The machine tour counter can only be raised, never rewound.
+
+### Team lead opens / closes a PM
+The lead may **open** a scheduled PM for the assigned technician and **close** an in-progress one — from the schedule drawer or from the PM page. Same validations as the technician (approved schedule, one PM in progress per technician, tour count required to close); only the identity check differs, and both actions are logged in `audit_log` (`task.open_by_lead`, `task.close_by_lead`).
+Anything the lead opened or closed is drawn **violet** (unique colour): schedule pill (light violet = running, dark violet = closed), status badge `… · Lead`, technician dashboard calendar badge. The "Opened by / Closed by / Edited by" lines carry a `Team lead` tag.
 
 ### Overdue
 Not started and the night date has passed `latest_allowed_date` → shown red "Overdue" to the technician and the lead. Start is not allowed (no RPC path); the lead moves it to a future night if needed (§8 step 4).

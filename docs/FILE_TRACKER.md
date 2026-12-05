@@ -56,3 +56,6 @@ Update after every change. Status: `stub` / `done` / `tested`.
 | lead/consumption.html | done |
 | supabase/migrations/022_tour_count_required.sql | written |
 | supabase/migrations/023_overdue_start_and_grease_history.sql | written |
+| supabase/migrations/024_pm_edit_and_lead_actions.sql | written — lead open/close, submitted-PM edit, edited_by/opened_by/closed_by trace |
+| docs/DB_CHECK.sql | done |
+| js/pages/lead-summary.js | done |

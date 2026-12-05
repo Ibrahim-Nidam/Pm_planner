@@ -4,7 +4,7 @@
 
 import { requireRole } from '../guard.js';
 import { supabase } from '../supabase-client.js';
-import { renderTopBar, showToast, openPhotoLightbox } from '../ui.js';
+import { renderTopBar, showToast, openPhotoLightbox, wasLeadHandled, renderPmTrail } from '../ui.js';
 import { downloadRapportDocx, downloadChecklistXlsx, downloadPmDocuments } from '../pm-documents.js';
 import { formatDateDDMMYYYY } from '../time.js';
 
@@ -121,6 +121,12 @@ async function loadData() {
           notes,
           parts,
           tour_count,
+          started_by_name,
+          started_by_lead,
+          ended_by_name,
+          ended_by_lead,
+          edited_by_name,
+          edited_at,
           technician_name_snapshot,
           created_at,
           updated_at,
@@ -631,14 +637,23 @@ function renderTaskCard(task) {
   // Photos
   const photos = Array.isArray(task.pm_photos) ? task.pm_photos : [];
 
-  // Status Badge
+  // Status Badge — violet (solid) whenever the team lead opened/closed the PM.
+  const leadHandled = wasLeadHandled(task);
   let statusBadge = '';
   if (isCompleted) {
-    statusBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+    statusBadge = leadHandled
+      ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-violet-600 text-white border border-violet-700">
+      <span class="w-1.5 h-1.5 rounded-full bg-white"></span> Completed · Lead
+    </span>`
+      : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
       <span class="w-1.5 h-1.5 rounded-full bg-emerald-600"></span> Completed
     </span>`;
   } else if (isInProgress) {
-    statusBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
+    statusBadge = leadHandled
+      ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-violet-600 text-white border border-violet-700">
+      <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span> In Progress · Lead
+    </span>`
+      : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
       <span class="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse"></span> In Progress
     </span>`;
   } else {
@@ -705,6 +720,12 @@ function renderTaskCard(task) {
         <div class="p-3.5 bg-slate-50 rounded-xl text-xs text-slate-700">
           <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Technician Notes:</span>
           <p class="whitespace-pre-wrap leading-relaxed font-medium italic">"${escapeHtml(task.notes)}"</p>
+        </div>
+      ` : ''}
+
+      ${renderPmTrail(task) ? `
+        <div class="p-3 bg-slate-50 rounded-xl">
+          ${renderPmTrail(task)}
         </div>
       ` : ''}
 

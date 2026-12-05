@@ -2,7 +2,7 @@
 import { requireRole } from '../guard.js';
 import { supabase } from '../supabase-client.js';
 import { formatDateDDMMYYYY, formatTime24h, formatDurationMinutes } from '../time.js';
-import { renderTopBar, renderStatusBadge, renderMonthSelector, showToast, openPhotoLightbox, confirmAction } from '../ui.js';
+import { renderTopBar, renderStatusBadge, renderMonthSelector, showToast, openPhotoLightbox, confirmAction, wasLeadHandled, renderPmTrail } from '../ui.js';
 import { generateSchedule, nightsFromCycle, getCycleShiftForDate, toleranceDate } from '../scheduler.js';
 import { renderVibrationWidget } from '../vibration-widget.js';
 
@@ -106,10 +106,16 @@ async function renderPage(profile) {
           const is2P = matchingTask.sequence === 2;
           const label = is2P ? '2P' : 'PM';
           const taskOverdue = matchingTask.status === 'scheduled' && matchingTask.scheduled_date < matrixTodayStr;
-          const bg = matchingTask.status === 'completed' ? 'bg-emerald-600 text-white' : matchingTask.status === 'in_progress' ? 'bg-amber-500 text-white' : taskOverdue ? 'bg-rose-700 text-white' : matchingTask.source === 'manual' ? 'bg-sky-700 text-white' : 'bg-slate-900 text-white';
+          // Violet = opened and/or closed by the TEAM LEAD (his mark on the grid).
+          // The shade still carries the status: light = running, dark = closed.
+          const leadHandled = wasLeadHandled(matchingTask);
+          const bg = leadHandled
+            ? (matchingTask.status === 'completed' ? 'bg-violet-800 text-white' : 'bg-violet-500 text-white')
+            : matchingTask.status === 'completed' ? 'bg-emerald-600 text-white' : matchingTask.status === 'in_progress' ? 'bg-amber-500 text-white' : taskOverdue ? 'bg-rose-700 text-white' : matchingTask.source === 'manual' ? 'bg-sky-700 text-white' : 'bg-slate-900 text-white';
+          const pillTitle = `${leadHandled ? 'Opened/closed by the team lead. ' : ''}${taskOverdue ? 'Overdue PM — technician can still execute it late' : matchingTask.source === 'manual' ? 'Manual PM' : 'Generated PM'}`;
           return `
             <td class="p-1 text-center align-middle grid-cell min-w-[36px] w-[36px] ${dateStr.slice(-2) <= '07' ? 'bg-orange-50' : ''}" data-row-id="m-${m.id}" data-machine-id="${m.id}" data-date="${dateStr}">
-              <button data-task-id="${matchingTask.id}" title="${taskOverdue ? 'Overdue PM — technician can still execute it late' : matchingTask.source === 'manual' ? 'Manual PM' : 'Generated PM'}" class="task-pill w-full h-[20px] text-[9px] font-bold rounded ${bg} shadow-xs hover:opacity-90 cursor-pointer transition-all">
+              <button data-task-id="${matchingTask.id}" title="${pillTitle}" class="task-pill w-full h-[20px] text-[9px] font-bold rounded ${bg} shadow-xs hover:opacity-90 cursor-pointer transition-all">
                 ${label}
               </button>
             </td>
@@ -191,7 +197,7 @@ async function renderPage(profile) {
         <div class="bg-white rounded-2xl p-4 shadow-sm space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="text-base font-bold text-slate-900 tracking-tight">Fleet PM Schedule Matrix (Days 1 - ${daysInMonth})</h2>
-            <span class="text-xs text-slate-400 font-medium">Click empty cell to manually add PM &bull; Click task pill to view/edit</span>
+            <span class="text-xs text-slate-400 font-medium flex items-center gap-3 flex-wrap">Click empty cell to manually add PM &bull; Click task pill to view/edit <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-violet-600 inline-block"></span> Opened / closed by you</span></span>
           </div>
 
           <div class="grid-container border border-slate-200 rounded-xl overflow-x-auto">
@@ -609,6 +615,7 @@ async function openDrawer(task, profile, technicians, shiftRows, monthRow, month
   const tech = technicians.find(t => t.id === task.technician_id);
   const todayStr = new Date().toISOString().split('T')[0];
   const isOverdue = task.status === 'scheduled' && task.scheduled_date < todayStr;
+  const leadHandled = wasLeadHandled(task);
 
   // Fetch photos for task
   const { data: photos } = await supabase
@@ -699,9 +706,16 @@ async function openDrawer(task, profile, technicians, shiftRows, monthRow, month
 
       <div class="space-y-1">
         <span class="text-slate-400 block text-[10px] uppercase font-bold">Execution Status</span>
-        <div>${renderStatusBadge(task.status, isOverdue)}</div>
+        <div>${renderStatusBadge(task.status, isOverdue, { leadHandled })}</div>
         ${isOverdue ? '<p class="text-[11px] text-rose-700 font-semibold mt-1">Overdue: the technician can still execute it late.</p>' : ''}
+        ${leadHandled ? '<p class="text-[11px] text-violet-700 font-semibold mt-1">Opened and/or closed by the team lead — violet in the grid.</p>' : ''}
       </div>
+
+      ${renderPmTrail(task) ? `
+        <div class="bg-slate-50 p-3 rounded-xl space-y-1">
+          ${renderPmTrail(task)}
+        </div>
+      ` : ''}
 
       <div class="space-y-1">
         <span class="text-slate-400 block text-[10px] uppercase font-bold">Task Origin</span>
@@ -738,6 +752,28 @@ async function openDrawer(task, profile, technicians, shiftRows, monthRow, month
           </button>
         ` : ''}
       </div>
+
+      ${task.status === 'scheduled' ? `
+        <div class="space-y-1">
+          <button id="lead-open-btn" class="w-full py-3 bg-violet-600 text-white font-bold rounded-xl text-xs shadow-sm hover:bg-violet-700 transition-all cursor-pointer disabled:bg-slate-200 disabled:text-slate-400">
+            Open PM for ${tech?.full_name || 'the technician'}
+          </button>
+          <p class="text-[11px] text-violet-700 font-medium">Opens the PM on his behalf. It shows up in violet everywhere to mark that you did it.</p>
+        </div>
+      ` : ''}
+
+      ${task.status === 'in_progress' ? `
+        <div class="space-y-1">
+          <a href="../tech/pm.html?id=${task.id}" class="block w-full py-3 bg-violet-600 text-white font-bold rounded-xl text-xs shadow-sm hover:bg-violet-700 transition-all text-center">
+            Close PM for ${tech?.full_name || 'the technician'} →
+          </a>
+          <p class="text-[11px] text-violet-700 font-medium">Closing asks for the notes, parts and tour count on the PM page, then marks it in violet.</p>
+        </div>
+      ` : ''}
+
+      ${task.status === 'completed' && !task.edited_at ? `
+        <p class="text-[11px] text-slate-500 font-medium">Mistake in a submitted PM? Open the full PM page and use <b>Edit submitted PM</b>.</p>
+      ` : ''}
 
       ${task.status === 'scheduled' ? `
         <div class="border-t border-slate-100 pt-4 space-y-2">
@@ -786,6 +822,30 @@ async function openDrawer(task, profile, technicians, shiftRows, monthRow, month
         await renderPage(profile);
       } catch (err) {
         showToast(`Delete failed: ${err.message}`, "error");
+      }
+    });
+  }
+
+  // Team lead: open (start) the PM for the assigned technician
+  const leadOpenBtn = document.getElementById('lead-open-btn');
+  if (leadOpenBtn) {
+    leadOpenBtn.addEventListener('click', async () => {
+      const techName = tech?.full_name || 'the technician';
+      if (!await confirmAction(`Open the PM for ${techName}? He can then fill it in and close it himself.`, { title: 'Open PM', confirmLabel: 'Open PM' })) return;
+
+      try {
+        leadOpenBtn.disabled = true;
+        const { error: openErr } = await supabase.rpc('start_pm', {
+          p_task_id: task.id,
+          p_postpone_reason: null
+        });
+        if (openErr) throw openErr;
+        showToast(`PM opened for ${techName}`, 'success');
+        backdrop.classList.add('hidden');
+        await renderPage(profile);
+      } catch (err) {
+        showToast(err.message || 'Could not open the PM', 'error');
+        leadOpenBtn.disabled = false;
       }
     });
   }

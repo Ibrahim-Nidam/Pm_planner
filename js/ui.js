@@ -1,7 +1,7 @@
 // Shared UI Components & Helpers (SPECS §10)
 import { logout } from './auth.js';
 import { supabase } from './supabase-client.js';
-import { formatDateDDMMYYYY } from './time.js';
+import { formatDateDDMMYYYY, formatTime24h } from './time.js';
 import { getOverdueGreaseRecords, getTodayDateString } from './grease.js';
 
 export function renderTopBar(containerEl, profile, title = "PM Planner") {
@@ -91,7 +91,32 @@ export function renderMustChangePasswordBanner(containerEl) {
   `;
 }
 
-export function renderStatusBadge(status, isOverdue = false) {
+// A PM the TEAM LEAD opened or closed for a technician carries a unique
+// violet colour everywhere (schedule pill, status badge, dashboard calendar)
+// so nobody has to guess who performed the action.
+export function wasLeadHandled(task) {
+  return Boolean(task && (task.started_by_lead || task.ended_by_lead));
+}
+
+// Small "who did what" lines under a status badge / in the lead drawer.
+export function renderPmTrail(task, options = {}) {
+  const { fontSize = 'text-[11px]' } = options;
+  const lines = [];
+  if (task.started_by_name) {
+    lines.push(`<span class="flex items-center gap-1.5"><span class="text-slate-400 font-bold uppercase tracking-wider text-[10px] shrink-0">Opened by</span><span class="font-bold text-slate-800">${task.started_by_name}</span>${task.started_by_lead ? '<span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[9px] font-bold uppercase">Team lead</span>' : ''}</span>`);
+  }
+  if (task.ended_by_name) {
+    lines.push(`<span class="flex items-center gap-1.5"><span class="text-slate-400 font-bold uppercase tracking-wider text-[10px] shrink-0">Closed by</span><span class="font-bold text-slate-800">${task.ended_by_name}</span>${task.ended_by_lead ? '<span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[9px] font-bold uppercase">Team lead</span>' : ''}</span>`);
+  }
+  if (task.edited_at) {
+    lines.push(`<span class="flex items-center gap-1.5"><span class="text-slate-400 font-bold uppercase tracking-wider text-[10px] shrink-0">Edited by</span><span class="font-bold text-slate-800">${task.edited_by_name || 'Unknown'}</span><span class="font-medium text-slate-500">${formatDateDDMMYYYY(task.edited_at)} ${formatTime24h(task.edited_at)}</span></span>`);
+  }
+  if (lines.length === 0) return '';
+  return `<div class="space-y-1 ${fontSize}">${lines.join('')}</div>`;
+}
+
+export function renderStatusBadge(status, isOverdue = false, options = {}) {
+  const leadHandled = Boolean(options.leadHandled);
   if (isOverdue) {
     return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-rose-100 text-rose-800">Overdue</span>`;
   }
@@ -99,9 +124,13 @@ export function renderStatusBadge(status, isOverdue = false) {
     case 'scheduled':
       return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-700">Scheduled</span>`;
     case 'in_progress':
-      return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800">In Progress</span>`;
+      return leadHandled
+        ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-violet-600 text-white">In Progress · Lead</span>`
+        : `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800">In Progress</span>`;
     case 'completed':
-      return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800">Completed</span>`;
+      return leadHandled
+        ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-violet-600 text-white">Completed · Lead</span>`
+        : `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800">Completed</span>`;
     case 'draft':
       return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-600">Draft</span>`;
     case 'approved':

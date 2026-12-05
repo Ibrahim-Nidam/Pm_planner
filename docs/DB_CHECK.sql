@@ -24,7 +24,13 @@ select
   exists(select 1 from information_schema.columns
          where table_schema='public' and table_name='pm_tasks' and column_name='tour_count')
                                                      as has_tour_count_018,
-  to_regclass('public.rotation_grease_history')      is not null as has_grease_history_023;
+  to_regclass('public.rotation_grease_history')      is not null as has_grease_history_023,
+  exists(select 1 from information_schema.columns
+         where table_schema='public' and table_name='pm_tasks' and column_name='edited_at')
+                                                     as has_edited_at_024,
+  exists(select 1 from information_schema.columns
+         where table_schema='public' and table_name='pm_tasks' and column_name='started_by_lead')
+                                                     as has_lead_actions_024;
 
 -- 3) Which start_pm version is live? (the overdue-start fix lands in 023)
 select p.oid::regprocedure as signature
